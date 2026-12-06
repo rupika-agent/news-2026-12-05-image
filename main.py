@@ -97,6 +97,33 @@ FONT = {
 }
 
 
+# ------------------------------------------------------------ PNG encoding
+def _chunk(kind, data):
+    body = kind + data
+    return (struct.pack(">I", len(data)) + body +
+            struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF))
+
+
+def encode_png(width, height, raw_rgb):
+    """Hand-rolled PNG: signature, IHDR, one IDAT, IEND."""
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    out = bytearray(b"\x89PNG\r\n\x1a\n")
+    out += _chunk(b"IHDR", ihdr)
+    out += _chunk(b"IDAT", zlib.compress(raw_rgb, 9))
+    out += _chunk(b"IEND", b"")
+    return bytes(out)
+
+
+def _scanlines(width, height, px):
+    """Raw RGB scanlines, one filter-type-0 byte ahead of each row."""
+    raw = bytearray()
+    stride = width * 3
+    for y in range(height):
+        raw.append(0)  # filter type 0 (None) for every scanline
+        raw += px[y * stride:(y + 1) * stride]
+    return bytes(raw)
+
+
 # ------------------------------------------------------------------- canvas
 class Canvas:
     """A plain RGB pixel buffer with tiny drawing primitives."""
@@ -209,28 +236,8 @@ class Canvas:
 
     # ------------------------------------------------------------ PNG out
     def to_png_bytes(self):
-        raw = bytearray()
-        stride = self.w * 3
-        for y in range(self.h):
-            raw.append(0)  # filter type 0 (None) for every scanline
-            raw += self.px[y * stride:(y + 1) * stride]
-        return encode_png(self.w, self.h, bytes(raw))
-
-
-def _chunk(kind, data):
-    body = kind + data
-    return (struct.pack(">I", len(data)) + body +
-            struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF))
-
-
-def encode_png(width, height, raw_rgb):
-    """Hand-rolled PNG: signature, IHDR, one IDAT, IEND."""
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    out = bytearray(b"\x89PNG\r\n\x1a\n")
-    out += _chunk(b"IHDR", ihdr)
-    out += _chunk(b"IDAT", zlib.compress(raw_rgb, 9))
-    out += _chunk(b"IEND", b"")
-    return bytes(out)
+        return encode_png(self.w, self.h,
+                          _scanlines(self.w, self.h, self.px))
 
 
 # ------------------------------------------------------------------- helpers
@@ -262,6 +269,46 @@ def draw_story(c, x, y, width, headline, body):
         c.text(x, y, line, 2, INK)
         y += 18
     return y
+
+
+def draw_wireframe_globe(c, cx, cy, r):
+    """Small wireframe globe for the masthead, top right."""
+    c.circle(cx, cy, r, NAVY)
+    c.ellipse(cx, cy, 12, r, NAVY)
+    c.ellipse(cx, cy, r, 12, NAVY)
+    c.line(cx - r, cy, cx + r, cy, NAVY)
+
+
+def draw_markets_panel(c, y):
+    """White markets panel: Friday closes + cyber-stocks note.
+
+    Returns the y just below the panel (8 px gap included).
+    """
+    panel_y = y
+    inner_x = LEFT + 12
+    inner_w = CONTENT_W - 24
+    header_y = panel_y + 10
+    rows_y0 = header_y + 22
+    note_y = rows_y0 + 3 * 22 + 8
+    panel_h = note_y + 14 + 10 - panel_y
+    c.rect(LEFT, panel_y, CONTENT_W, panel_h, WHITE)
+    c.rect(LEFT, panel_y, CONTENT_W, 1, RULE)
+    c.rect(LEFT, panel_y + panel_h - 1, CONTENT_W, 1, RULE)
+    c.rect(LEFT, panel_y, 1, panel_h, RULE)
+    c.rect(RIGHT - 1, panel_y, 1, panel_h, RULE)
+    c.text(inner_x, header_y, "MARKETS - FRIDAY CLOSE", 2, NAVY)
+    col_step = inner_w // 3
+    for r, row in enumerate(MARKETS):
+        ry = rows_y0 + r * 22
+        for k, (name, value, change) in enumerate(row):
+            cx = inner_x + k * col_step
+            label = "%s %s" % (name, value)
+            c.text(cx, ry, label, 2, INK)
+            c.text(cx + c.text_width(label, 2) + 6, ry, change, 2,
+                   GREEN if change.startswith("+") else RED)
+    c.rect(inner_x, note_y + 2, 10, 10, RED)
+    c.text(inner_x + 16, note_y, MARKET_NOTE, 2, INK)
+    return panel_y + panel_h + 8
 
 
 # ------------------------------------------------------------------- content
@@ -333,11 +380,7 @@ def draw_page():
     y += 6 + 8
     c.text(LEFT, y, "WORLD NEWS", 8, NAVY)
     # small wireframe globe, top right
-    gx, gy, gr = 925, 78, 30
-    c.circle(gx, gy, gr, NAVY)
-    c.ellipse(gx, gy, 12, gr, NAVY)
-    c.ellipse(gx, gy, gr, 12, NAVY)
-    c.line(gx - gr, gy, gx + gr, gy, NAVY)
+    draw_wireframe_globe(c, 925, 78, 30)
 
     # -- date row -------------------------------------------------------
     y = 114
@@ -380,31 +423,7 @@ def draw_page():
     y += 2 + 8
 
     # -- markets panel ----------------------------------------------------
-    panel_y = y
-    inner_x = LEFT + 12
-    inner_w = CONTENT_W - 24
-    header_y = panel_y + 10
-    rows_y0 = header_y + 22
-    note_y = rows_y0 + 3 * 22 + 8
-    panel_h = note_y + 14 + 10 - panel_y
-    c.rect(LEFT, panel_y, CONTENT_W, panel_h, WHITE)
-    c.rect(LEFT, panel_y, CONTENT_W, 1, RULE)
-    c.rect(LEFT, panel_y + panel_h - 1, CONTENT_W, 1, RULE)
-    c.rect(LEFT, panel_y, 1, panel_h, RULE)
-    c.rect(RIGHT - 1, panel_y, 1, panel_h, RULE)
-    c.text(inner_x, header_y, "MARKETS - FRIDAY CLOSE", 2, NAVY)
-    col_step = inner_w // 3
-    for r, row in enumerate(MARKETS):
-        ry = rows_y0 + r * 22
-        for k, (name, value, change) in enumerate(row):
-            cx = inner_x + k * col_step
-            label = "%s %s" % (name, value)
-            c.text(cx, ry, label, 2, INK)
-            c.text(cx + c.text_width(label, 2) + 6, ry, change, 2,
-                   GREEN if change.startswith("+") else RED)
-    c.rect(inner_x, note_y + 2, 10, 10, RED)
-    c.text(inner_x + 16, note_y, MARKET_NOTE, 2, INK)
-    y = panel_y + panel_h + 8
+    y = draw_markets_panel(c, y)
     c.rect(LEFT, y, CONTENT_W, 2, RULE)
     y += 2 + 8
 
